@@ -1,0 +1,90 @@
+-- WARNING: This schema is for context only and is not meant to be run.
+-- Table order and constraints may not be valid for execution.
+
+CREATE TABLE public.categorias (
+  id_categoria uuid NOT NULL DEFAULT uuid_generate_v4(),
+  nombre character varying NOT NULL,
+  descripcion text,
+  CONSTRAINT categorias_pkey PRIMARY KEY (id_categoria)
+);
+CREATE TABLE public.clientes (
+  id_cliente uuid NOT NULL DEFAULT gen_random_uuid(),
+  nombre character varying NOT NULL,
+  direccion text,
+  telefono character varying,
+  id_usuario uuid,
+  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
+  CONSTRAINT clientes_pkey PRIMARY KEY (id_cliente),
+  CONSTRAINT clientes_id_usuario_fkey FOREIGN KEY (id_usuario) REFERENCES public.usuarios(id)
+);
+CREATE TABLE public.detalle_venta (
+  id_detalle uuid NOT NULL DEFAULT uuid_generate_v4(),
+  id_venta uuid,
+  id_producto uuid,
+  cantidad integer NOT NULL CHECK (cantidad > 0),
+  precio_unitario numeric NOT NULL,
+  CONSTRAINT detalle_venta_pkey PRIMARY KEY (id_detalle),
+  CONSTRAINT detalle_venta_id_venta_fkey FOREIGN KEY (id_venta) REFERENCES public.ventas(id_venta),
+  CONSTRAINT detalle_venta_id_producto_fkey FOREIGN KEY (id_producto) REFERENCES public.productos(id_producto)
+);
+CREATE TABLE public.estados (
+  id_estado uuid NOT NULL DEFAULT uuid_generate_v4(),
+  nombre_estado character varying NOT NULL UNIQUE,
+  CONSTRAINT estados_pkey PRIMARY KEY (id_estado)
+);
+CREATE TABLE public.metodos_pago (
+  id_metodo_pago uuid NOT NULL DEFAULT uuid_generate_v4(),
+  metodo_pago character varying NOT NULL,
+  id_estado uuid,
+  CONSTRAINT metodos_pago_pkey PRIMARY KEY (id_metodo_pago),
+  CONSTRAINT metodos_pago_id_estado_fkey FOREIGN KEY (id_estado) REFERENCES public.estados(id_estado)
+);
+CREATE TABLE public.productos (
+  id_producto uuid NOT NULL DEFAULT uuid_generate_v4(),
+  nombre character varying NOT NULL,
+  precio_venta numeric NOT NULL,
+  stock_venta integer NOT NULL DEFAULT 0,
+  stock_vendido integer NOT NULL DEFAULT 0,
+  stock_total integer NOT NULL DEFAULT 0 CHECK (stock_total >= 0),
+  descripcion text,
+  marca character varying,
+  sku character varying NOT NULL UNIQUE,
+  codigo_barras character varying UNIQUE,
+  id_proveedor uuid,
+  id_categoria uuid,
+  CONSTRAINT productos_pkey PRIMARY KEY (id_producto),
+  CONSTRAINT productos_id_proveedor_fkey FOREIGN KEY (id_proveedor) REFERENCES public.proveedores(id_proveedor),
+  CONSTRAINT productos_id_categoria_fkey FOREIGN KEY (id_categoria) REFERENCES public.categorias(id_categoria)
+);
+CREATE TABLE public.proveedores (
+  id_proveedor uuid NOT NULL DEFAULT uuid_generate_v4(),
+  nombre character varying NOT NULL,
+  direccion text,
+  telefono character varying,
+  logo_empresa text,
+  CONSTRAINT proveedores_pkey PRIMARY KEY (id_proveedor)
+);
+CREATE TABLE public.roles (
+  id uuid NOT NULL DEFAULT uuid_generate_v4(),
+  nombre_rol text NOT NULL UNIQUE,
+  CONSTRAINT roles_pkey PRIMARY KEY (id)
+);
+CREATE TABLE public.usuarios (
+  id uuid NOT NULL,
+  email text NOT NULL UNIQUE,
+  id_rol uuid,
+  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
+  CONSTRAINT usuarios_pkey PRIMARY KEY (id),
+  CONSTRAINT usuarios_id_fkey FOREIGN KEY (id) REFERENCES auth.users(id),
+  CONSTRAINT usuarios_id_rol_fkey FOREIGN KEY (id_rol) REFERENCES public.roles(id)
+);
+CREATE TABLE public.ventas (
+  id_venta uuid NOT NULL DEFAULT uuid_generate_v4(),
+  id_cliente uuid,
+  fecha_hora timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
+  monto_total numeric NOT NULL,
+  id_metodo_pago uuid,
+  CONSTRAINT ventas_pkey PRIMARY KEY (id_venta),
+  CONSTRAINT ventas_id_cliente_fkey FOREIGN KEY (id_cliente) REFERENCES public.clientes(id_cliente),
+  CONSTRAINT ventas_id_metodo_pago_fkey FOREIGN KEY (id_metodo_pago) REFERENCES public.metodos_pago(id_metodo_pago)
+);

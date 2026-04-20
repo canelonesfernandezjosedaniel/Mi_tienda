@@ -1,0 +1,126 @@
+-- 1. Habilitar extensión para generar UUIDs automáticamente
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+
+-- 2. Tablas de Catálogos (Sin dependencias previas)
+CREATE TABLE estados (
+    id_estado UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    nombre_estado VARCHAR(50) NOT NULL UNIQUE
+);
+COMMENT ON TABLE estados IS 'Maneja los status como Activo, Inactivo, Cancelado, etc.';
+
+CREATE TABLE roles (
+    id_rol UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    nombre_rol VARCHAR(50) NOT NULL UNIQUE
+);
+
+CREATE TABLE categorias (
+    id_categoria UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    nombre VARCHAR(100) NOT NULL,
+    descripcion TEXT
+);
+
+CREATE TABLE proveedores (
+    id_proveedor UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    nombre VARCHAR(150) NOT NULL,
+    direccion TEXT,
+    telefono VARCHAR(20),
+    logo_empresa TEXT
+);
+
+-- 3. Tablas de Entidades Principales
+CREATE TABLE usuarios (
+    id_usuario UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    email VARCHAR(150) NOT NULL UNIQUE,
+    password_hash VARCHAR(255) NOT NULL,
+    id_rol UUID NOT NULL REFERENCES roles(id_rol) ON DELETE RESTRICT
+);
+
+CREATE TABLE clientes (
+    id_cliente UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    nombre VARCHAR(150) NOT NULL,
+    direccion TEXT,
+    telefono VARCHAR(20),
+    id_usuario UUID REFERENCES usuarios(id_usuario) ON DELETE SET NULL
+);
+
+CREATE TABLE metodos_pago (
+    id_metodo_pago UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    metodo_pago VARCHAR(50) NOT NULL,
+    id_estado UUID REFERENCES estados(id_estado) ON DELETE RESTRICT
+);
+
+CREATE TABLE productos (
+    id_producto UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    nombre VARCHAR(150) NOT NULL,
+    precio_venta DECIMAL(10,2) NOT NULL,
+    stock_venta INT NOT NULL DEFAULT 0,
+    stock_vendido INT NOT NULL DEFAULT 0,
+    stock_total INT NOT NULL DEFAULT 0,
+    descripcion TEXT,
+    marca VARCHAR(100),
+    sku VARCHAR(50) UNIQUE NOT NULL,
+    codigo_barras VARCHAR(100) UNIQUE,
+    id_proveedor UUID REFERENCES proveedores(id_proveedor) ON DELETE RESTRICT,
+    id_categoria UUID REFERENCES categorias(id_categoria) ON DELETE RESTRICT,
+    CONSTRAINT chk_stock_positivo CHECK (stock_total >= 0)
+);
+
+-- 4. Tablas Transaccionales (Ventas y Detalles)
+CREATE TABLE ventas (
+    id_venta UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id_cliente UUID REFERENCES clientes(id_cliente) ON DELETE RESTRICT,
+    fecha_hora TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    monto_total DECIMAL(12,2) NOT NULL,
+    id_metodo_pago UUID REFERENCES metodos_pago(id_metodo_pago) ON DELETE RESTRICT
+);
+
+CREATE TABLE detalle_venta (
+    id_detalle UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id_venta UUID REFERENCES ventas(id_venta) ON DELETE CASCADE,
+    id_producto UUID REFERENCES productos(id_producto) ON DELETE RESTRICT,
+    cantidad INT NOT NULL CHECK (cantidad > 0),
+    precio_unitario DECIMAL(10,2) NOT NULL
+);
+COMMENT ON TABLE detalle_venta IS 'Almacena el precio unitario histórico para no afectar reportes si el precio del producto cambia a futuro.';
+
+-- 5. Función RPC (Remote Procedure Call) para la Transacción de Venta
+-- Esto permite insertar la venta, sus detalles y descontar el inventario de forma 100% segura.
+CREATE OR REPLACE FUNCTION procesar_venta(
+    p_id_cliente UUID,
+    p_monto_total DECIMAL,
+    p_id_metodo_pago UUID,
+    p_productos JSONB -- Recibe un arreglo de {id_producto, cantidad, precio_unitario}
+) RETURNS UUID AS $$
+DECLARE
+    v_id_venta UUID;
+    item JSONB;
+BEGIN
+    -- Insertar Cabecera de Venta
+    INSERT INTO ventas (id_cliente, monto_total, id_metodo_pago)
+    VALUES (p_id_cliente, p_monto_total, p_id_metodo_pago)
+    RETURNING id_venta INTO v_id_venta;
+
+    -- Iterar sobre el array JSONB de productos
+    FOR item IN SELECT * FROM jsonb_array_elements(p_productos)
+    LOOP
+        -- 1. Registrar detalle
+        INSERT INTO detalle_venta (id_venta, id_producto, cantidad, precio_unitario)
+        VALUES (
+            v_id_venta,
+            (item->>'id_producto')::UUID,
+            (item->>'cantidad')::INT,
+            (item->>'precio_unitario')::DECIMAL
+        );
+
+        -- 2. Descontar y actualizar inventarios
+        UPDATE productos
+        SET
+            stock_venta = stock_venta - (item->>'cantidad')::INT,
+            stock_vendido = stock_vendido + (item->>'cantidad')::INT,
+            stock_total = stock_total - (item->>'cantidad')::INT
+        WHERE id_producto = (item->>'id_producto')::UUID;
+    END LOOP;
+
+    RETURN v_id_venta;
+END;
+$$ LANGUAGE plpgsql;
